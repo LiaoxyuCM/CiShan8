@@ -30,6 +30,7 @@ const KEYS = {
   progress: 'progress_v2',
   settings: 'wm_settings_v2',
   weak: 'weak_words_v1',
+  studyDays: 'study_days_v1',
 }
 const intervals = [1, 2, 4, 7, 15]
 const keyboardRows = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm']
@@ -66,6 +67,12 @@ function todayString() {
 function todayTimestamp() {
   const date = new Date()
   return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+}
+
+function dateOffset(day: string, offset: number) {
+  const [year, month, date] = day.split('-').map(Number)
+  const result = new Date(year, month - 1, date + offset)
+  return `${result.getFullYear()}-${String(result.getMonth() + 1).padStart(2, '0')}-${String(result.getDate()).padStart(2, '0')}`
 }
 
 function createId() {
@@ -129,6 +136,11 @@ export default function App() {
   })
   const [progress, setProgress] = useState<Record<string, Progress>>(() => readStorage(KEYS.progress, {}))
   const [weakWords, setWeakWords] = useState<Record<string, WeakWord>>(() => readStorage(KEYS.weak, {}))
+  const [studyDays, setStudyDays] = useState<string[]>(() => {
+    const savedDays = readStorage<string[]>(KEYS.studyDays, [])
+    if (savedDays.length) return savedDays
+    return [...new Set(Object.values(readStorage<Record<string, Progress>>(KEYS.progress, {})).map((item) => item.lastSeen).filter(Boolean))]
+  })
   const [settings, setSettings] = useState<Settings>(() => {
     const saved = readStorage<Partial<Settings>>(KEYS.settings, {})
     return {
@@ -148,6 +160,7 @@ export default function App() {
   const [splashActive, setSplashActive] = useState(true)
   const [pendingImports, setPendingImports] = useState<PendingImport[] | null>(null)
   const [fileInputKey, setFileInputKey] = useState(0)
+  const [confirmation, setConfirmation] = useState<{ title: string; message: string; confirmLabel: string; onConfirm: () => void } | null>(null)
   const [spellInput, setSpellInput] = useState('')
   const [completionInput, setCompletionInput] = useState('')
   const [completionBlanks, setCompletionBlanks] = useState<number[]>([])
@@ -155,6 +168,7 @@ export default function App() {
   const [undoStack, setUndoStack] = useState<RatingSnapshot[]>([])
   const splashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const touchStartY = useRef<number | null>(null)
+  const confirmationRef = useRef<HTMLDialogElement>(null)
 
   const activeEntries = useMemo(() => {
     const seen = new Set<string>()
@@ -210,6 +224,15 @@ export default function App() {
   useEffect(() => {
     writeStorage(KEYS.weak, weakWords)
   }, [weakWords])
+  useEffect(() => {
+    writeStorage(KEYS.studyDays, studyDays)
+  }, [studyDays])
+  useEffect(() => {
+    const dialog = confirmationRef.current
+    if (!dialog) return
+    if (confirmation && !dialog.open) dialog.showModal()
+    else if (!confirmation && dialog.open) dialog.close()
+  }, [confirmation])
   useEffect(() => {
     writeStorage(KEYS.settings, settings)
     document.body.classList.toggle('light-theme', settings.theme === 'light')
@@ -309,6 +332,7 @@ export default function App() {
     }
     updated.lastSeen = todayString()
     setProgress((value) => ({ ...value, [key]: updated }))
+    setStudyDays((days) => days.includes(todayString()) ? days : [...days, todayString()])
     const entry = entriesByKey.get(key)
     if (rating === 2) {
       setWeakWords((value) => {
@@ -416,12 +440,20 @@ export default function App() {
   }
 
   function deleteWordbook(id: string) {
-    if (!window.confirm('确定删除这个词库吗？')) return
-    const remaining = wordbooks.filter((book) => book.id !== id)
-    setWordbooks(remaining)
-    setActiveIds((ids) => {
-      const active = ids.filter((value) => value !== id)
-      return active.length || !remaining.length ? active : [remaining[0].id]
+    const book = wordbooks.find((item) => item.id === id)
+    if (!book) return
+    setConfirmation({
+      title: '删除词库',
+      message: `确定删除“${book.fileName}”吗？此操作不可撤销。`,
+      confirmLabel: '删除',
+      onConfirm: () => {
+        const remaining = wordbooks.filter((item) => item.id !== id)
+        setWordbooks(remaining)
+        setActiveIds((ids) => {
+          const active = ids.filter((value) => value !== id)
+          return active.length || !remaining.length ? active : [remaining[0].id]
+        })
+      },
     })
   }
 
@@ -430,10 +462,16 @@ export default function App() {
       showToast.nohook('请先选择要删除的词库。', {type: ToastType.Info})
       return
     }
-    if (!window.confirm(`确定删除选中的 ${activeIds.length} 个词库吗？此操作不可撤销。`)) return
-    const remaining = wordbooks.filter((book) => !activeIds.includes(book.id))
-    setWordbooks(remaining)
-    setActiveIds(remaining.length ? [remaining[0].id] : [])
+    setConfirmation({
+      title: '删除选中的词库',
+      message: `确定删除选中的 ${activeIds.length} 个词库吗？此操作不可撤销。`,
+      confirmLabel: '删除',
+      onConfirm: () => {
+        const remaining = wordbooks.filter((book) => !activeIds.includes(book.id))
+        setWordbooks(remaining)
+        setActiveIds(remaining.length ? [remaining[0].id] : [])
+      },
+    })
   }
 
   function clearWeakList() {
@@ -441,7 +479,12 @@ export default function App() {
       showToast.nohook('生词本已经是空的。', {type: ToastType.Info})
       return
     }
-    if (window.confirm('确定清空生词本吗？')) setWeakWords({})
+    setConfirmation({
+      title: '清空生词本',
+      message: '确定移除生词本中的所有单词吗？此操作不可撤销。',
+      confirmLabel: '清空',
+      onConfirm: () => setWeakWords({}),
+    })
   }
 
   function submitAttempt(mode: 'spell' | 'completion') {
@@ -484,6 +527,7 @@ export default function App() {
       setSidebarOpen(false)
       return
     }
+    if (confirmation) return
     if (page !== 'study' || !hasCurrentCard) return
     if (studyMode === 'card') {
       if (event.key === ' ' || event.key === 'Space') {
@@ -528,6 +572,10 @@ export default function App() {
   const totalWrong = Object.values(progress).reduce((total, item) => total + (item.wrong || 0), 0)
   const boxCounts = [0, 0, 0, 0, 0]
   Object.values(progress).forEach((item) => { boxCounts[Math.min(item.box, 4)]++ })
+  const studyDaySet = new Set(studyDays)
+  const streakAnchor = studyDaySet.has(todayString()) ? todayString() : dateOffset(todayString(), -1)
+  let studyStreak = 0
+  for (let day = streakAnchor; studyDaySet.has(day); day = dateOffset(day, -1)) studyStreak++
 
   function handleTouchStart(event: TouchEvent) {
     touchStartY.current = event.touches[0]?.clientY ?? null
@@ -704,8 +752,10 @@ export default function App() {
               ['生词本词数', weakList.length],
               ['总正确次数', totalCorrect],
               ['总错误次数', totalWrong],
+              ['连续学习天数', `${studyStreak} 天`],
+              ['累计学习天数', `${studyDays.length} 天`],
               ['盒子分布', `盒1: ${boxCounts[0]} / 盒2: ${boxCounts[1]} / 盒3: ${boxCounts[2]} / 盒4: ${boxCounts[3]} / 盒5: ${boxCounts[4]}`],
-            ].map(([label, value], index) => <div className="stat-tile" key={label}><div className="stat-label">{label}</div><div className={`stat-value ${index === 6 ? 'small' : ''}`}>{value}</div></div>)}
+            ].map(([label, value], index) => <div className="stat-tile" key={label}><div className="stat-label">{label}</div><div className={`stat-value ${index === 8 ? 'small' : ''}`}>{value}</div></div>)}
           </div>
         </section>
       </main>
@@ -719,11 +769,17 @@ export default function App() {
         <div className="setting-item"><label>词库信息</label><div className="info-text">{wordbookInfo}</div></div>
         <div className="setting-item"><label>进度数据</label><div className="info-text">已记录 {Object.keys(progress).length} 个单词进度 · 生词本 {weakList.length} 个</div></div>
         <button className="btn-primary btn-danger reset-button" onClick={() => {
-          if (!window.confirm('确定重置全部学习进度吗？此操作不可撤销。')) return
-          if (!window.confirm('再次确认：所有单词的盒子位置和复习记录将被清除。')) return
-          setProgress({})
-          setUndoStack([])
-          showToast.nohook('进度已重置。', {type: ToastType.Info})
+          setConfirmation({
+            title: '重置全部进度',
+            message: '确定重置全部学习进度吗？所有单词的盒子位置和复习记录都将被清除，此操作不可撤销。',
+            confirmLabel: '重置进度',
+            onConfirm: () => {
+              setProgress({})
+              setStudyDays([])
+              setUndoStack([])
+              showToast.nohook('进度已重置。', {type: ToastType.Info})
+            },
+          })
         }}>重置全部进度</button>
       </aside>
 
@@ -732,14 +788,43 @@ export default function App() {
         <button className="app-bar-btn" onClick={() => { setAppBarOpen(false); undoRating() }}>撤销</button>
         <button className="app-bar-btn" onClick={() => {
           setAppBarOpen(false)
-          if (page === 'study' && window.confirm('确定清空当前学习队列吗？')) {
-            setQueue([])
-            setCardIndex(-1)
-          }
+          if (page === 'study') setConfirmation({
+            title: '清空学习队列',
+            message: '确定清空当前学习队列吗？已记录的学习进度不会受影响。',
+            confirmLabel: '清空队列',
+            onConfirm: () => {
+              setQueue([])
+              setCardIndex(-1)
+            },
+          })
         }}>清空</button>
         <button className="app-bar-btn" onClick={() => { setAppBarOpen(false); setSidebarOpen(true) }}>设置</button>
       </div>
-      <div id="signature">THIS HTML IS MADE BY NOBODY LANDING</div>
+      <dialog
+        className="confirm-dialog"
+        ref={confirmationRef}
+        aria-labelledby="confirm-dialog-title"
+        aria-describedby="confirm-dialog-message"
+        onCancel={(event) => {
+          event.preventDefault()
+          setConfirmation(null)
+        }}
+        onClose={() => setConfirmation(null)}
+      >
+        {confirmation && <>
+          <h2 id="confirm-dialog-title">{confirmation.title}</h2>
+          <p id="confirm-dialog-message">{confirmation.message}</p>
+          <div className="confirm-dialog-actions">
+            <button className="btn-secondary" onClick={() => setConfirmation(null)}>取消</button>
+            <button className="btn-primary btn-danger" onClick={() => {
+              const action = confirmation.onConfirm
+              setConfirmation(null)
+              action()
+            }}>{confirmation.confirmLabel}</button>
+          </div>
+        </>}
+      </dialog>
+      <div id="signature">CISHAN8 REACTED &copy; Nobody Landing</div>
     </div>
   )
 }
