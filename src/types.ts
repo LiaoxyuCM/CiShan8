@@ -1,0 +1,10 @@
+export type Page = 'home' | 'study' | 'import' | 'stats' | 'weak'
+export type StudyMode = 'card' | 'spell' | 'completion'
+export type QueueType = 'new' | 'review' | 'weak' | 'daily'
+export type Entry = { word: string; phonetic: string; meaning: string; example: string; exampleCn: string }
+export type Wordbook = { id: string; fileName: string; importTime: string; entries: Entry[] }
+export type Progress = { box: number; nextReview: number; correct: number; wrong: number; lastSeen: string }
+export type WeakWord = { word: string; meaning: string; fuzzyCount: number; wrongCount: number; lastSeen: string }
+export type Settings = { dailyNewLimit: number; theme: 'dark' | 'light' }
+export type QueueItem = { key: string; type: QueueType }
+export type PendingImport = { entries: Entry[]; failCount: number; fileName: string; importTime: string }

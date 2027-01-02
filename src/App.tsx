@@ -1,18 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, TouchEvent } from 'react'
 import { showToast, ToastType } from '@lcmtop/modules/toast'
+import HomePage from './pages/HomePage'
+import StudyPage from './pages/StudyPage'
+import ImportPage from './pages/ImportPage'
+import WeakPage from './pages/WeakPage'
+import StatsPage from './pages/StatsPage'
+import type {
+  Entry,
+  Page,
+  PendingImport,
+  Progress,
+  QueueItem,
+  Settings,
+  StudyMode,
+  WeakWord,
+  Wordbook,
+} from './types'
+import { version } from '../package.json'
 import './App.scss'
-
-type Page = 'home' | 'study' | 'import' | 'stats' | 'weak'
-type StudyMode = 'card' | 'spell' | 'completion'
-type QueueType = 'new' | 'review' | 'weak'
-type Entry = { word: string; phonetic: string; meaning: string; example: string; exampleCn: string }
-type Wordbook = { id: string; fileName: string; importTime: string; entries: Entry[] }
-type Progress = { box: number; nextReview: number; correct: number; wrong: number; lastSeen: string }
-type WeakWord = { word: string; meaning: string; fuzzyCount: number; wrongCount: number; lastSeen: string }
-type Settings = { dailyNewLimit: number; theme: 'dark' | 'light' }
-type QueueItem = { key: string; type: QueueType }
-type PendingImport = { entries: Entry[]; failCount: number; fileName: string; importTime: string }
 type RatingSnapshot = {
   key: string
   progress: Progress | undefined
@@ -31,9 +37,9 @@ const KEYS = {
   settings: 'wm_settings_v2',
   weak: 'weak_words_v1',
   studyDays: 'study_days_v1',
+  dailyMemory: 'daily_memory_v1',
 }
 const intervals = [1, 2, 4, 7, 15]
-const keyboardRows = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm']
 const titles: Record<Page, string> = {
   home: 'Word Mountain',
   study: '学习',
@@ -136,6 +142,13 @@ export default function App() {
   })
   const [progress, setProgress] = useState<Record<string, Progress>>(() => readStorage(KEYS.progress, {}))
   const [weakWords, setWeakWords] = useState<Record<string, WeakWord>>(() => readStorage(KEYS.weak, {}))
+  const [dailyMemory, setDailyMemory] = useState<{ date: string; completed: string[] }>(() => {
+    const saved = readStorage<{ date?: string; completed?: string[] }>(KEYS.dailyMemory, {})
+    return {
+      date: saved.date ?? '',
+      completed: Array.isArray(saved.completed) ? saved.completed : [],
+    }
+  })
   const [studyDays, setStudyDays] = useState<string[]>(() => {
     const savedDays = readStorage<string[]>(KEYS.studyDays, [])
     if (savedDays.length) return savedDays
@@ -208,9 +221,21 @@ export default function App() {
     () => Object.entries(weakWords).sort((a, b) => (b[1].wrongCount + b[1].fuzzyCount) - (a[1].wrongCount + a[1].fuzzyCount)),
     [weakWords],
   )
+  const dailyWords = useMemo(() => {
+    const keys = new Set<string>()
+    for (const [key] of weakList) {
+      if (entriesByKey.has(key)) keys.add(key)
+    }
+    Object.keys(progress).forEach((key) => {
+      if (entriesByKey.has(key)) keys.add(key)
+    })
+    return [...keys].slice(0, 10)
+  }, [weakList, progress, entriesByKey])
+  const dailyCompleted = dailyMemory.date === todayString() ? dailyMemory.completed.length : 0
   const currentItem = cardIndex >= 0 ? queue[cardIndex] : undefined
   const currentEntry = currentItem ? entriesByKey.get(currentItem.key) : undefined
   const hasCurrentCard = Boolean(currentItem && currentEntry)
+  const dailyMemoryActive = currentItem?.type === 'daily'
 
   useEffect(() => {
     writeStorage(KEYS.wordbooks, wordbooks)
@@ -227,6 +252,9 @@ export default function App() {
   useEffect(() => {
     writeStorage(KEYS.studyDays, studyDays)
   }, [studyDays])
+  useEffect(() => {
+    writeStorage(KEYS.dailyMemory, dailyMemory)
+  }, [dailyMemory])
   useEffect(() => {
     const dialog = confirmationRef.current
     if (!dialog) return
@@ -307,6 +335,26 @@ export default function App() {
     setPage('study')
   }
 
+  function startDailyMemory() {
+    if (!dailyWords.length) {
+      showToast.nohook('还没有已学习的单词，请先学习一些单词。', {type: ToastType.Info})
+      return
+    }
+    const shuffled = [...dailyWords]
+    for (let index = shuffled.length - 1; index > 0; index--) {
+      const swapIndex = Math.floor(Math.random() * (index + 1))
+      ;[shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]]
+    }
+    const nextQueue = shuffled.map((key) => ({ key, type: 'daily' as const }))
+    setQueue(nextQueue)
+    setCardIndex(0)
+    setTodayLearned(0)
+    setFlipped(false)
+    setWeakReview(false)
+    resetAttempt()
+    setPage('study')
+  }
+
   function rateCurrent(rating: 0 | 1 | 2) {
     if (!currentItem) return
     const key = currentItem.key
@@ -333,6 +381,16 @@ export default function App() {
     updated.lastSeen = todayString()
     setProgress((value) => ({ ...value, [key]: updated }))
     setStudyDays((days) => days.includes(todayString()) ? days : [...days, todayString()])
+    if (currentItem.type === 'daily') {
+      setDailyMemory((value) => {
+        const today = todayString()
+        const completed = value.date === today ? value.completed : []
+        return {
+          date: today,
+          completed: completed.includes(key) ? completed : [...completed, key],
+        }
+      })
+    }
     const entry = entriesByKey.get(key)
     if (rating === 2) {
       setWeakWords((value) => {
@@ -413,6 +471,7 @@ export default function App() {
         setPendingImports(null)
       } else {
         setPendingImports(imports)
+        console.log(imports)
       }
     }).catch((error: unknown) => {
       console.error('读取词库文件失败', error)
@@ -529,7 +588,14 @@ export default function App() {
     }
     if (confirmation) return
     if (page !== 'study' || !hasCurrentCard) return
-    if (studyMode === 'card') {
+    if (dailyMemoryActive) {
+      if (event.key.toLowerCase() === 'y') rateCurrent(2)
+      else if (event.key.toLowerCase() === 'n') rateCurrent(0)
+      else if ((event.key === 'z' || event.key === 'Z') && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault()
+        undoRating()
+      }
+    } else if (studyMode === 'card') {
       if (event.key === ' ' || event.key === 'Space') {
         event.preventDefault()
         setFlipped((value) => !value)
@@ -613,151 +679,69 @@ export default function App() {
       </header>
 
       <main className="page-container">
-        <section className={`page ${page === 'home' ? 'active' : ''}`}>
-          <div className="content-wrap">
-            <div className="tile-grid">
-              <button className="tile tile-blue" onClick={startStudy}><span className="tile-title">开始学习</span><span className="tile-sub">{wordbooks.length ? `复习 ${dueWords.length} · 新词 ${Math.min(newWords.length, settings.dailyNewLimit)}` : '请先导入词库'}</span></button>
-              <button className="tile tile-green" onClick={() => navigate('import')}><span className="tile-title">词库管理</span><span className="tile-sub">{wordbooks.length ? `${wordbooks.length} 个词库` : '导入词库'}</span></button>
-              <button className="tile tile-orange" onClick={() => navigate('stats')}><span className="tile-title">统计</span><span className="tile-sub">学习数据</span></button>
-              <button className="tile tile-purple" onClick={() => navigate('weak')}><span className="tile-title">生词本</span><span className="tile-sub">{weakList.length ? `${weakList.length} 个生词待复习` : '模糊 / 不认识'}</span></button>
-              <button className="tile tile-gray" onClick={() => setSidebarOpen(true)}><span className="tile-title">设置</span><span className="tile-sub">偏好设置</span></button>
-            </div>
-          </div>
-        </section>
-
-        <section className={`page ${page === 'study' ? 'active' : ''}`}>
-          <div className="study-header">
-            <span className="progress-text">今日已学 {todayLearned} / 目标 {settings.dailyNewLimit}</span>
-            <div className="mode-switch">
-              {([['card', '卡片'], ['spell', '整词拼写'], ['completion', '补全']] as const).map(([mode, label]) => (
-                <button className={`mode-btn ${studyMode === mode ? 'active' : ''}`} key={mode} onClick={() => setStudyModeAndReset(mode)}>{label}</button>
-              ))}
-            </div>
-            <span className={`badge ${currentItem?.type === 'review' ? 'review' : ''} ${currentItem?.type === 'weak' ? 'weak' : ''}`}>
-              {currentItem?.type === 'new' ? '新词' : currentItem?.type === 'review' ? '复习' : currentItem?.type === 'weak' ? '生词' : '完成'}
-            </span>
-          </div>
-          <div className="study-card-area">
-            {hasCurrentCard && currentEntry && studyMode === 'card' && (
-              <button className="flashcard" onClick={() => setFlipped((value) => !value)}>
-                <span className="word-text">{currentEntry.word}</span>
-                {flipped && <>
-                  {currentEntry.phonetic && <span className="phonetic-text">{currentEntry.phonetic}</span>}
-                  <span className="meaning-text">{currentEntry.meaning}</span>
-                  {currentEntry.example && <span className="example-text">{currentEntry.example}</span>}
-                  {currentEntry.exampleCn && <span className="example-cn">{currentEntry.exampleCn}</span>}
-                </>}
-              </button>
-            )}
-            {hasCurrentCard && currentEntry && studyMode === 'spell' && (
-              <div className="spell-area">
-                <div className="spell-hint">{currentEntry.meaning}</div>
-                <div className="spell-word-display">
-                  {Array.from(currentEntry.word, (_, index) => <span className={index < spellInput.length ? 'filled' : index === spellInput.length ? 'cursor' : 'blank'} key={index}>{index < spellInput.length ? spellInput[index] : '_'}</span>)}
-                </div>
-                <div className={`spell-feedback ${attemptFeedback?.mode === 'spell' ? attemptFeedback.result : ''}`}>{attemptFeedback?.mode === 'spell' ? attemptFeedback.text : ''}</div>
-              </div>
-            )}
-            {hasCurrentCard && currentEntry && studyMode === 'completion' && (
-              <div className="spell-area">
-                <div className="spell-hint">{currentEntry.meaning}</div>
-                <div className="completion-display">
-                  {Array.from(currentEntry.word, (letter, index) => {
-                    const blankIndex = completionBlanks.indexOf(index)
-                    const revealed = blankIndex === -1
-                    const value = revealed ? letter : completionInput[blankIndex] ?? ''
-                    return <span className={`completion-letter ${revealed ? 'revealed' : value ? 'active' : 'blank'}`} key={index}>{value || '_'}</span>
-                  })}
-                </div>
-                <div className={`spell-feedback ${attemptFeedback?.mode === 'completion' ? attemptFeedback.result : ''}`}>{attemptFeedback?.mode === 'completion' ? attemptFeedback.text : ''}</div>
-              </div>
-            )}
-            {!hasCurrentCard && <div className="empty-state"><div className="empty-title">{weakReview ? '生词复习完成' : '今日任务已完成'}</div><div className="empty-sub">{weakReview ? '生词本已清空' : '明天再来吧'}</div></div>}
-          </div>
-          {hasCurrentCard && studyMode !== 'card' && <>
-            <div className="touch-keyboard">
-              {keyboardRows.map((row, index) => (
-                <div className="kb-row" key={row}>
-                  {index === 2 && <button className="kb-key wide special" onClick={() => inputKey('BACKSPACE')}>退格</button>}
-                  {Array.from(row, (letter) => <button className="kb-key" key={letter} onClick={() => inputKey(letter)}>{letter}</button>)}
-                  {index === 2 && <button className="kb-key extra-wide special" onClick={() => submitAttempt(studyMode)}>空格</button>}
-                </div>
-              ))}
-            </div>
-            <div className="spell-actions">
-              <button className="btn-secondary" onClick={() => inputKey('BACKSPACE')}>退格</button>
-              <button className="btn-primary" onClick={() => submitAttempt(studyMode)}>确认</button>
-              <button className="btn-secondary" onClick={() => rateCurrent(0)}>跳过</button>
-            </div>
-          </>}
-          {hasCurrentCard && studyMode === 'card' && <div className="feedback-buttons">
-            <button className="feedback-btn fb-red" onClick={() => rateCurrent(0)}>不认识</button>
-            <button className="feedback-btn fb-orange" onClick={() => rateCurrent(1)}>模糊</button>
-            <button className="feedback-btn fb-green" onClick={() => rateCurrent(2)}>认识</button>
-          </div>}
-          <div className="keyboard-hint">空格 / 1 / 2 / 3 快捷键</div>
-        </section>
-
-        <section className={`page ${page === 'import' ? 'active' : ''}`}>
-          <div className="import-area">
-            <div className="import-tile">
-              <h3>导入词库</h3>
-              <p>支持 TXT / LOG 文件。每行一个单词，字段用竖线 | 分隔：<br />单词 | 音标 | 释义 | 例句 | 例句翻译<br />音标、例句、例句翻译可省略。释义必填。</p>
-              <label className="file-input-label">选择文件（可多选）<input key={fileInputKey} type="file" accept=".txt,.log,text/plain" multiple onChange={parseFiles} /></label>
-            </div>
-            {pendingImports && <div className="preview-area">
-              <div className="preview-stat">将导入 {pendingImports.length} 个文件，共 {pendingImports.reduce((total, item) => total + item.entries.length, 0)} 条成功，{pendingImports.reduce((total, item) => total + item.failCount, 0)} 条失败</div>
-              {pendingImports.flatMap((item) => item.entries.map((entry) => ({ item, entry }))).slice(0, 5).map(({ item, entry }, index) => <div className="preview-sample" key={`${item.fileName}-${index}`}>[{item.fileName}] {[entry.word, entry.phonetic, entry.meaning].filter(Boolean).join(' | ')}</div>)}
-              <div className="preview-actions"><button className="btn-primary" onClick={confirmImport}>确认导入</button><button className="btn-secondary" onClick={() => setPendingImports(null)}>取消</button></div>
-            </div>}
-            <div className="import-tile">
-              <h3 className="wordbook-heading">我的词库</h3>
-              <div className="wordbook-list">
-                {!wordbooks.length && <div className="text-secondary no-wordbooks">暂无词库，请导入。</div>}
-                {wordbooks.map((book) => <div className={`wordbook-item ${activeIds.includes(book.id) ? 'selected' : ''}`} key={book.id} onClick={() => toggleWordbook(book.id)}>
-                  <span className="wb-check" />
-                  <span className="wb-info"><span className="wb-name">{book.fileName}</span><span className="wb-meta">{book.entries.length} 词 · {book.importTime}</span></span>
-                  <button className="wb-delete" onClick={(event) => { event.stopPropagation(); deleteWordbook(book.id) }}>删除</button>
-                </div>)}
-              </div>
-              <div className="wordbook-actions">
-                <button className="btn-secondary" onClick={() => setActiveIds(wordbooks.map((book) => book.id))}>全选</button>
-                <button className="btn-secondary" onClick={() => setActiveIds([])}>取消全选</button>
-                <button className="btn-secondary btn-danger" onClick={deleteSelectedWordbooks}>删除选中</button>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section className={`page ${page === 'weak' ? 'active' : ''}`}>
-          <div className="weak-area">
-            <div className="weak-summary"><div className="weak-count">{weakList.length}</div><div className="weak-label">个生词（模糊 / 不认识）</div></div>
-            <div className="weak-list">
-              {weakList.map(([key, item]) => <div className="weak-word-item" key={key}>
-                <div className="ww-word"><div className="w-main">{item.word}</div><div className="w-meaning">{item.meaning}</div></div>
-                <div className="ww-stats">{item.wrongCount > 0 && <span className="wrong-count">错{item.wrongCount}</span>} {item.fuzzyCount > 0 && <span className="fuzzy-count">模{item.fuzzyCount}</span>}</div>
-              </div>)}
-            </div>
-            {!weakList.length && <div className="weak-empty">生词本是空的。在学习中标记“模糊”或“不认识”的单词会自动出现在这里。</div>}
-            <div className="weak-actions"><button className="btn-primary" disabled={!weakList.length} onClick={startWeakReview}>复习生词</button><button className="btn-secondary" onClick={clearWeakList}>清空生词本</button></div>
-          </div>
-        </section>
-
-        <section className={`page ${page === 'stats' ? 'active' : ''}`}>
-          <div className="stats-area">
-            {[
-              ['当前学习词数', activeEntries.length],
-              ['已学习词数', Object.keys(progress).length],
-              ['今日到期复习', dueWords.length],
-              ['生词本词数', weakList.length],
-              ['总正确次数', totalCorrect],
-              ['总错误次数', totalWrong],
-              ['连续学习天数', `${studyStreak} 天`],
-              ['累计学习天数', `${studyDays.length} 天`],
-              ['盒子分布', `盒1: ${boxCounts[0]} / 盒2: ${boxCounts[1]} / 盒3: ${boxCounts[2]} / 盒4: ${boxCounts[3]} / 盒5: ${boxCounts[4]}`],
-            ].map(([label, value], index) => <div className="stat-tile" key={label}><div className="stat-label">{label}</div><div className={`stat-value ${index === 8 ? 'small' : ''}`}>{value}</div></div>)}
-          </div>
-        </section>
+        <HomePage
+          isActive={page === "home"}
+          wordbookCount={wordbooks.length}
+          dueCount={dueWords.length}
+          newCount={newWords.length}
+          settings={settings}
+          weakCount={weakList.length}
+          dailyCount={dailyWords.length}
+          dailyCompleted={dailyCompleted}
+          onStartStudy={startStudy}
+          onStartDailyMemory={startDailyMemory}
+          onNavigate={navigate}
+          onOpenSettings={() => setSidebarOpen(true)}
+        />
+        <StudyPage
+          isActive={page === "study"}
+          todayLearned={todayLearned}
+          dailyNewLimit={settings.dailyNewLimit}
+          studyMode={studyMode}
+          currentItem={currentItem}
+          currentEntry={currentEntry}
+          hasCurrentCard={hasCurrentCard}
+          weakReview={weakReview}
+          dailyMemory={dailyMemoryActive}
+          flipped={flipped}
+          spellInput={spellInput}
+          completionInput={completionInput}
+          completionBlanks={completionBlanks}
+          attemptFeedback={attemptFeedback}
+          onSetMode={setStudyModeAndReset}
+          onFlip={() => setFlipped((value) => !value)}
+          onInputKey={inputKey}
+          onSubmitAttempt={submitAttempt}
+          onRate={rateCurrent}
+        />
+        <ImportPage
+          isActive={page === "import"}
+          wordbooks={wordbooks}
+          activeIds={activeIds}
+          pendingImports={pendingImports}
+          fileInputKey={fileInputKey}
+          onParseFiles={parseFiles}
+          onConfirmImport={confirmImport}
+          onCancelImport={() => setPendingImports(null)}
+          onToggleWordbook={toggleWordbook}
+          onDeleteWordbook={deleteWordbook}
+          onSelectAll={() => setActiveIds(wordbooks.map((book) => book.id))}
+          onClearSelection={() => setActiveIds([])}
+          onDeleteSelected={deleteSelectedWordbooks}
+        />
+        <WeakPage isActive={page === "weak"} weakList={weakList} onStartReview={startWeakReview} onClear={clearWeakList} />
+        <StatsPage
+          isActive={page === "stats"}
+          activeEntryCount={activeEntries.length}
+          learnedWordCount={Object.keys(progress).length}
+          dueCount={dueWords.length}
+          weakCount={weakList.length}
+          totalCorrect={totalCorrect}
+          totalWrong={totalWrong}
+          studyStreak={studyStreak}
+          studyDayCount={studyDays.length}
+          boxCounts={boxCounts}
+        />
       </main>
 
       <div className={`sidebar-overlay ${sidebarOpen ? 'open' : ''}`} onClick={() => setSidebarOpen(false)} />
@@ -768,6 +752,7 @@ export default function App() {
         <div className="setting-item"><label>主题</label><button className="btn-secondary theme-button" onClick={() => setSettings((value) => ({ ...value, theme: value.theme === 'light' ? 'dark' : 'light' }))}>切换浅色 / 深色</button></div>
         <div className="setting-item"><label>词库信息</label><div className="info-text">{wordbookInfo}</div></div>
         <div className="setting-item"><label>进度数据</label><div className="info-text">已记录 {Object.keys(progress).length} 个单词进度 · 生词本 {weakList.length} 个</div></div>
+        <div className="setting-item"><label>关于词山</label><div className="info-text">版本 {version} · 作者: Nobody Landing</div></div>
         <button className="btn-primary btn-danger reset-button" onClick={() => {
           setConfirmation({
             title: '重置全部进度',
@@ -785,7 +770,7 @@ export default function App() {
 
       <button className="app-bar-trigger" aria-label="更多操作" onClick={() => setAppBarOpen((value) => !value)}>更多</button>
       <div className={`app-bar ${appBarOpen ? 'open' : ''}`}>
-        <button className="app-bar-btn" onClick={() => { setAppBarOpen(false); undoRating() }}>撤销</button>
+        <button className="app-bar-btn" onClick={() => { setAppBarOpen(false); undoRating() }}>撤销操作</button>
         <button className="app-bar-btn" onClick={() => {
           setAppBarOpen(false)
           if (page === 'study') setConfirmation({
@@ -799,6 +784,7 @@ export default function App() {
           })
         }}>清空</button>
         <button className="app-bar-btn" onClick={() => { setAppBarOpen(false); setSidebarOpen(true) }}>设置</button>
+        <button className="app-bar-btn" onClick={() => { setAppBarOpen(false); }}>关闭</button>
       </div>
       <dialog
         className="confirm-dialog"

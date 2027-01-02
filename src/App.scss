@@ -33,6 +33,14 @@
 }
 
 body {
+  &.light-theme {
+    --tile-blue: #4282e5;
+    --tile-green: #6ab852;
+    --tile-orange: #e89443;
+    --tile-cyan: #0cb6bf;
+    --tile-gray: #7b7a70;
+  }
+
   height: 100dvh;
   overflow: hidden;
   background: var(--bg);
@@ -174,6 +182,7 @@ $tilecolors: "blue", "green", "orange", "gray", "red";
   .tile-#{$tilecolor} { background: var(--tile-#{$tilecolor}); }
 }
 .tile-purple { background: #3d266e; }
+.tile-cyan { background: #006f75; }
 
 .study-header {
   display: flex;
@@ -405,6 +414,52 @@ $tilecolors: "blue", "green", "orange", "gray", "red";
   margin-bottom: 16px;
 }
 
+.daily-memory-card {
+  display: flex;
+  width: calc(100% - 32px);
+  min-height: 320px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin: 0 16px;
+  padding: 24px 20px;
+  background: #006f75;
+  color: #fff;
+  text-align: center;
+
+  .daily-memory-label {
+    margin-bottom: 32px;
+    color: rgba(255, 255, 255, .75);
+    font-size: .85rem;
+    letter-spacing: 2px;
+  }
+
+  .word-text {
+    font-size: clamp(36px, 10vw, 48px);
+    font-weight: 300;
+    letter-spacing: 1px;
+  }
+
+  .phonetic-text {
+    margin-top: 8px;
+    color: rgba(255, 255, 255, .8);
+  }
+
+  .daily-memory-question {
+    margin-top: 32px;
+    font-size: 1.1rem;
+    font-weight: 400;
+  }
+}
+
+.daily-memory-actions {
+  display: flex;
+  width: 100%;
+  gap: 8px;
+  margin: 12px auto 16px;
+  padding: 0 16px;
+}
+
 .feedback-btn {
   display: flex;
   min-height: 48px;
@@ -628,8 +683,20 @@ $tilecolors: "blue", "green", "orange", "gray", "red";
 
 .wordbook-actions, .weak-actions { display: flex; gap: 12px; margin-top: 8px; }
 
-.weak-area, .stats-area { gap: 12px; padding: 16px; }
-.weak-summary, .stat-tile { display: flex; flex-direction: column; gap: 4px; padding: 20px; background: #2b2b2b; }
+.weak-area, .stats-area { gap: 4px; padding: 16px; }
+.weak-summary,
+.stat-tile { display: flex; flex-direction: column; gap: 4px; padding: 20px; background: #2b2b2b; }
+.stat-tile-flex {
+  display: flex;
+  flex-direction: row;
+  @media(max-width: 600px) {
+    flex-direction: column;
+  }
+  gap: 4px;
+  .stat-tile {
+    flex: 1;
+  }
+}
 .weak-count, .stat-value { color: var(--text); font-size: 2.4rem; font-weight: 300; line-height: 1.1; }
 .weak-label, .stat-label { color: var(--text-secondary); font-size: .9rem; font-weight: 300; }
 .weak-list { display: flex; max-height: 50vh; flex-direction: column; gap: 6px; overflow-y: auto; }
